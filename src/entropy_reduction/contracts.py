@@ -76,6 +76,31 @@ EXECUTION_COUNT_KEYS = ("total", "executed")
 REMEASURE_REDUCED_KEYS = ("code_lines", "md_lines")
 REMEASURE_TREND_KEYS = ("before", "after")
 
+CONTRADICTION_TYPES = frozenset({"within_section", "cross_section", "leftover"})
+CONTRADICTION_ITEM_KEYS = (
+    "id",
+    "type",
+    "sides",
+    "similarity",
+    "support",
+    "modified_days_ago",
+    "related",
+)
+CONTRADICTION_SIDE_KEYS = ("target", "section", "line", "claim")
+CLAIM_KEYS = ("form", "value", "unit", "literal")
+CLAIM_FORMS = frozenset({"value", "no_limit"})
+RELATED_KEYS = ("target", "line", "side")
+
+RESOLUTION_STATUSES = frozenset({"decided", "escalate"})
+RESOLUTION_BASES = frozenset({"conversation", "runtime", "consistency", "recency"})
+RESOLUTION_ITEM_KEYS = ("contradiction_id", "status", "winner", "basis", "reason")
+WINNERS = frozenset({"a", "b"})
+
+FIX_ITEM_KEYS = ("contradiction_id", "target", "result")
+FIX_RESULTS = frozenset({"fixed", "escalated", "skipped_not_in_git", "failed"})
+FIX_COUNT_KEYS = ("total", "fixed")
+RESIDUAL_CHECK_KEYS = ("performed", "remaining")
+
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -275,6 +300,144 @@ def validate_remeasure_report(payload):
     return None
 
 
+def _check_claim(claim, context):
+    _require_keys(claim, CLAIM_KEYS, context)
+    form = claim["form"]
+    if form not in CLAIM_FORMS:
+        _fail(f"{context}.form が不正です: {form!r}")
+    if form == "value":
+        if not _is_number(claim["value"]):
+            _fail(f"{context}.value は数値でなければなりません: {claim['value']!r}")
+        if not isinstance(claim["unit"], str) or claim["unit"] == "":
+            _fail(f"{context}.unit は空でない文字列でなければなりません")
+    else:  # no_limit
+        if claim["value"] is not None or claim["unit"] is not None:
+            _fail(
+                f"{context}: no_limit の主張は value／unit が null でなければなりません"
+            )
+    if not isinstance(claim["literal"], str) or claim["literal"] == "":
+        _fail(f"{context}.literal は空でない文字列でなければなりません")
+
+
+def _check_support_block(block, context):
+    if not isinstance(block, dict):
+        _fail(f"{context} は dict でなければなりません")
+    for side in ("a", "b"):
+        if side not in block:
+            _fail(f"{context} に必須キー {side!r} がありません")
+
+
+def validate_contradictions(payload):
+    """contradictions 形式（SPEC §10.1）を検証する。第1層は判定欄を持たない。"""
+    _check_common(payload, "contradictions")
+    items = payload.get("items")
+    if not isinstance(items, list):
+        _fail("items はリストでなければなりません")
+    for index, item in enumerate(items):
+        context = f"items[{index}]"
+        _require_keys(item, CONTRADICTION_ITEM_KEYS, context)
+        if "winner" in item or "verdict" in item:
+            _fail(f"{context} に判定欄を含めてはなりません（第1層は判断しない）")
+        if item["type"] not in CONTRADICTION_TYPES:
+            _fail(f"{context}.type が不正です: {item['type']!r}")
+        sides = item["sides"]
+        if not isinstance(sides, list) or len(sides) != 2:
+            _fail(f"{context}.sides は2要素のリストでなければなりません")
+        for side_index, side in enumerate(sides):
+            side_context = f"{context}.sides[{side_index}]"
+            _require_keys(side, CONTRADICTION_SIDE_KEYS, side_context)
+            if not isinstance(side["target"], str) or side["target"] == "":
+                _fail(f"{side_context}.target は空でない文字列でなければなりません")
+            if not isinstance(side["section"], str):
+                _fail(f"{side_context}.section は文字列でなければなりません")
+            if not _is_int(side["line"]) or side["line"] < 1:
+                _fail(f"{side_context}.line は1以上の整数でなければなりません")
+            _check_claim(side["claim"], f"{side_context}.claim")
+        if not _is_number(item["similarity"]):
+            _fail(f"{context}.similarity は数値でなければなりません")
+        _check_support_block(item["support"], f"{context}.support")
+        for side in ("a", "b"):
+            value = item["support"][side]
+            if not _is_int(value) or value < 0:
+                _fail(f"{context}.support.{side} は0以上の整数でなければなりません")
+        _check_support_block(item["modified_days_ago"], f"{context}.modified_days_ago")
+        for side in ("a", "b"):
+            value = item["modified_days_ago"][side]
+            if value is not None and (not _is_int(value) or value < 0):
+                _fail(
+                    f"{context}.modified_days_ago.{side} は null または "
+                    "0以上の整数でなければなりません"
+                )
+        related = item["related"]
+        if not isinstance(related, list):
+            _fail(f"{context}.related はリストでなければなりません")
+        for rel_index, entry in enumerate(related):
+            rel_context = f"{context}.related[{rel_index}]"
+            _require_keys(entry, RELATED_KEYS, rel_context)
+            if entry["side"] not in WINNERS:
+                _fail(f"{rel_context}.side が不正です: {entry['side']!r}")
+            if not _is_int(entry["line"]) or entry["line"] < 1:
+                _fail(f"{rel_context}.line は1以上の整数でなければなりません")
+    return None
+
+
+def validate_resolutions(payload):
+    """resolutions 形式（SPEC §10.2）を検証する。"""
+    _check_common(payload, "resolutions")
+    items = payload.get("items")
+    if not isinstance(items, list):
+        _fail("items はリストでなければなりません")
+    for index, item in enumerate(items):
+        context = f"items[{index}]"
+        _require_keys(item, RESOLUTION_ITEM_KEYS, context)
+        status = item["status"]
+        if status not in RESOLUTION_STATUSES:
+            _fail(f"{context}.status が不正です: {status!r}")
+        if status == "decided":
+            if item["winner"] not in WINNERS:
+                _fail(f"{context}.winner が不正です: {item['winner']!r}")
+            if item["basis"] not in RESOLUTION_BASES:
+                _fail(f"{context}.basis が不正です: {item['basis']!r}")
+        else:  # escalate
+            if item["winner"] is not None or item["basis"] is not None:
+                _fail(
+                    f"{context}: escalate の winner／basis は null でなければなりません"
+                )
+    return None
+
+
+def validate_fix_record(payload):
+    """fix_record 形式（SPEC §10.3）を検証する。"""
+    _check_common(payload, "fix_record")
+    if "fixed_at" not in payload:
+        _fail("fix_record に必須キー 'fixed_at' がありません")
+    _check_date_string(payload["fixed_at"], "fixed_at")
+    items = payload.get("items")
+    if not isinstance(items, list):
+        _fail("items はリストでなければなりません")
+    for index, item in enumerate(items):
+        context = f"items[{index}]"
+        _require_keys(item, FIX_ITEM_KEYS, context)
+        if item["result"] not in FIX_RESULTS:
+            _fail(f"{context}.result が不正です: {item['result']!r}")
+    _require_keys(payload.get("counts"), FIX_COUNT_KEYS, "counts")
+    for key in FIX_COUNT_KEYS:
+        value = payload["counts"][key]
+        if not _is_int(value) or value < 0:
+            _fail(f"counts.{key} は0以上の整数でなければなりません: {value!r}")
+    _require_keys(payload.get("residual_check"), RESIDUAL_CHECK_KEYS, "residual_check")
+    if not isinstance(payload["residual_check"]["performed"], bool):
+        _fail("residual_check.performed は bool でなければなりません")
+    remaining = payload["residual_check"]["remaining"]
+    if not _is_int(remaining) or remaining < 0:
+        _fail(
+            f"residual_check.remaining は0以上の整数でなければなりません: {remaining!r}"
+        )
+    if not isinstance(payload.get("requires_preservation_refresh"), bool):
+        _fail("requires_preservation_refresh は bool でなければなりません")
+    return None
+
+
 _VALIDATORS = {
     "snapshot": validate_snapshot,
     "candidates": validate_candidates,
@@ -283,6 +446,9 @@ _VALIDATORS = {
     "execution_record": validate_execution_record,
     "preservation_result": validate_preservation_result,
     "remeasure_report": validate_remeasure_report,
+    "contradictions": validate_contradictions,
+    "resolutions": validate_resolutions,
+    "fix_record": validate_fix_record,
 }
 
 

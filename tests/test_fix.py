@@ -223,3 +223,88 @@ def test_invalid_inputs_raise_value_error(unit, git_repo):
             },
             _config(git_repo),
         )
+
+
+def test_residual_check_ignores_loser_literal_inside_winner_value(unit, git_repo):
+    """負け側リテラルが勝ち側の値の部分文字列でも残存と数えない（§10.3）.
+
+    負け「3件」／勝ち「13件」の相反を正しく直した場合、勝ち側の文の
+    中に文字列として「3件」が含まれていても、主張として3件が残って
+    いるわけではないので fixed のままになる。
+    """
+    fix = unit("fix")
+    _commit_file(
+        git_repo, "docs/a.md", "# 企画\n\n- 企画は最大3件に絞って上長審査へ進める。\n"
+    )
+    _commit_file(
+        git_repo, "docs/b.md", "# 企画\n\n企画は最大13件に絞って上長審査へ進める。\n"
+    )
+    contradictions = _contradictions()
+    sides = contradictions["items"][0]["sides"]
+    sides[0]["claim"] = _claim("value", 13, "件", "13件")
+    sides[1]["claim"] = _claim("value", 3, "件", "3件")
+    result = fix.process(
+        {"resolutions": _resolutions(), "contradictions": contradictions},
+        _config(git_repo),
+    )
+    assert result["items"][0]["result"] == "fixed"
+    assert result["residual_check"]["remaining"] == 0
+    assert result["requires_preservation_refresh"] is True
+    updated = (git_repo / "docs/a.md").read_text(encoding="utf-8")
+    assert "最大13件" in updated
+
+
+def test_residual_failure_is_scoped_to_the_item_with_residue(unit, git_repo):
+    """残存がある相反だけが failed になり、他の fixed は維持される（§10.3）."""
+    fix = unit("fix")
+    _setup_repo(git_repo)
+    _commit_file(git_repo, "docs/c.md", "# 会議\n\n定例会議は週2回開催する。\n")
+    _commit_file(git_repo, "docs/d.md", "# 会議\n\n定例会議は週1回開催する。\n")
+    # related に載っていない第三の文書に、contra-2 の負け側の主張が残る。
+    _commit_file(git_repo, "docs/e.md", "# 会議\n\n定例会議は週2回開催する。\n")
+
+    contradictions = _contradictions()
+    contradictions["items"].append(
+        {
+            "id": "contra-2",
+            "type": "cross_section",
+            "sides": [
+                {
+                    "target": "docs/d.md",
+                    "section": "会議",
+                    "line": 3,
+                    "claim": _claim("value", 1, "回", "週1回"),
+                },
+                {
+                    "target": "docs/c.md",
+                    "section": "会議",
+                    "line": 3,
+                    "claim": _claim("value", 2, "回", "週2回"),
+                },
+            ],
+            "similarity": 0.9,
+            "support": {"a": 1, "b": 1},
+            "modified_days_ago": {"a": 1, "b": 30},
+            "related": [],
+        }
+    )
+    resolutions = _resolutions()
+    resolutions["items"].append(
+        {
+            "contradiction_id": "contra-2",
+            "status": "decided",
+            "winner": "a",
+            "basis": "conversation",
+            "reason": "テスト用の判定",
+        }
+    )
+    result = fix.process(
+        {"resolutions": resolutions, "contradictions": contradictions},
+        _config(git_repo),
+    )
+    by_id = {item["contradiction_id"]: item for item in result["items"]}
+    assert by_id["contra-1"]["result"] == "fixed"
+    assert by_id["contra-2"]["result"] == "failed"
+    assert result["counts"] == {"total": 2, "fixed": 1}
+    assert result["residual_check"]["remaining"] >= 1
+    assert result["requires_preservation_refresh"] is True

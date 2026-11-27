@@ -20,7 +20,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import contracts, detect, linecount, measure, present
+from . import contracts, contradictions, detect, linecount, measure, present
 from .cli import (
     EXIT_CONFIG_ERROR,
     EXIT_FORMAT_ERROR,
@@ -783,6 +783,87 @@ def _do_complete(args, config):
     return report
 
 
+def _removed_literals(root, relative_posix, is_git):
+    """git 履歴で削除された行から主張リテラルを集める（SPEC §10.5）。
+
+    直近20コミット分の差分だけを見る。git でない対象・履歴が無い
+    ファイルでは空リストを返す。
+    """
+    if not is_git:
+        return []
+    try:
+        proc = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "log",
+                "-p",
+                "-n",
+                "20",
+                "--format=",
+                "--",
+                relative_posix,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if proc.returncode != 0:
+        return []
+    literals = []
+    for line in proc.stdout.splitlines():
+        if not line.startswith("-") or line.startswith("---"):
+            continue
+        claim = contradictions.extract_claim(line[1:])
+        if claim is not None and claim["literal"] not in literals:
+            literals.append(claim["literal"])
+    return literals
+
+
+def _do_scan_contradictions(args, config):
+    today = _resolve_today(args.today)
+    targets = _enumerate_targets(config)
+
+    documents = []
+    for target in targets:
+        result = scan_target(target, today)
+        age_by_target = {
+            item["target"]: item["last_used_days_ago"] for item in result["items"]
+        }
+        root = _expand_path(target["path"])
+        is_git = (root / ".git").exists()
+        name = target["name"]
+        for document in result["documents"]:
+            entry = {"target": document["target"], "text": document["text"]}
+            if document["target"] in age_by_target:
+                entry["modified_days_ago"] = age_by_target[document["target"]]
+            relative = document["target"][len(name) + 1 :]
+            entry["removed_literals"] = _removed_literals(root, relative, is_git)
+            documents.append(entry)
+
+    result = contradictions.process({"documents": documents}, config)
+
+    if args.workdir:
+        workdir = _expand_path(args.workdir)
+    else:
+        cycle_state_dir = _expand_path(_config_get(config, "cycle_state_dir"))
+        workdir = cycle_state_dir / "runs" / today
+    workdir.mkdir(parents=True, exist_ok=True)
+    _write_json(workdir / "contradictions.json", result)
+
+    by_type = {}
+    for item in result["items"]:
+        by_type[item["type"]] = by_type.get(item["type"], 0) + 1
+    return {
+        "run_date": today,
+        "contradictions_total": len(result["items"]),
+        "by_type": by_type,
+    }
+
+
 def _build_parser():
     parser = argparse.ArgumentParser(prog="entropy_reduction.cycle")
     subparsers = parser.add_subparsers(dest="subcommand", required=True)
@@ -791,6 +872,10 @@ def _build_parser():
     prepare_parser.add_argument("--counts", required=True)
     prepare_parser.add_argument("--workdir", default=None)
     prepare_parser.add_argument("--today", default=None)
+
+    scan_parser = subparsers.add_parser("scan-contradictions")
+    scan_parser.add_argument("--workdir", default=None)
+    scan_parser.add_argument("--today", default=None)
 
     assemble_parser = subparsers.add_parser("assemble-present")
     assemble_parser.add_argument("--workdir", required=True)
@@ -821,6 +906,7 @@ def main(argv=None):
         "prepare": _do_prepare,
         "assemble-present": _do_assemble_present,
         "complete": _do_complete,
+        "scan-contradictions": _do_scan_contradictions,
     }
     handler = handlers[args.subcommand]
     try:

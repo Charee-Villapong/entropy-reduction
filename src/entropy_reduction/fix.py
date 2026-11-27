@@ -12,9 +12,10 @@
 - git ガード：書き換え対象ファイルのいずれかが git の追跡対象
   でなければ、その相反は ``skipped_not_in_git`` とする。
 - escalate の相反は書き換えず ``escalated`` とする。
-- 書き換え後は対象コーパスを再検索し、負け側の主張リテラルが
-  残っていないことを確認する（残存確認）。埋め込み設定が揃って
-  いれば contradictions の再検出も併せて行う。
+- 書き換え後は対象コーパスを再検索し、負け側の主張が主張として
+  抽出できる形で残っていないことを相反ごとに確認する（残存
+  確認）。埋め込み設定が揃っていれば contradictions の再検出も
+  併せて行う。
 
 対象が基点の配下から外れる場合、判定の無い・重複する相反が
 ある場合は、実行前に全体を ValueError で拒否する（fail-closed）。
@@ -199,21 +200,25 @@ def _fix_one(item, resolution, corpus):
     return "fixed"
 
 
-def _residual_check(items, results, corpus, config):
-    """負け側リテラルの残存を数える。再検出できれば併せて行う。"""
-    remaining = 0
-    loser_literals = {}
+def _residual_per_item(items, results, corpus, config):
+    """相反ごとに、負け側の主張の残存件数を数える（SPEC §10.3）。
+
+    残存はリテラルの部分文字列ではなく「主張として抽出できる形」
+    で判定する：対象コーパスの各行から主張を抽出し、負け側の主張
+    キーと一致する行を数える。勝ち側の文の中に文字列として含まれ
+    るだけの出現（例：負け「3件」が勝ち「13件」の一部）は残存と
+    数えない。埋め込み設定が揃っていれば contradictions の再検出
+    も併せて行い、負け側の主張を含む再検出はその相反の残存に加える。
+    """
+    loser_keys = {}
     for item, result in zip(items, results):
         if result["result"] != "fixed":
             continue
         loser_name = "b" if result["_winner"] == "a" else "a"
         loser_side = item["sides"][1 if loser_name == "b" else 0]
-        loser_literals[item["id"]] = (
-            loser_side["claim"]["literal"],
-            _claim_key(loser_side["claim"]),
-        )
-    if not loser_literals:
-        return 0
+        loser_keys[item["id"]] = _claim_key(loser_side["claim"])
+    if not loser_keys:
+        return {}
 
     targets = set()
     for item in items:
@@ -226,9 +231,17 @@ def _residual_check(items, results, corpus, config):
         text = corpus.text_for(target, target)
         if text is not None:
             texts[target] = text
-    for literal, _ in loser_literals.values():
-        for text in texts.values():
-            remaining += text.count(literal)
+
+    remaining = {contradiction_id: 0 for contradiction_id in loser_keys}
+    for text in texts.values():
+        for line in text.split("\n"):
+            claim = contradictions_unit.extract_claim(line)
+            if claim is None:
+                continue
+            key = _claim_key(claim)
+            for contradiction_id, loser_key in loser_keys.items():
+                if key == loser_key:
+                    remaining[contradiction_id] += 1
 
     embedding_keys = (
         "embedding_model",
@@ -245,11 +258,13 @@ def _residual_check(items, results, corpus, config):
         except ValueError:
             redetected = None
         if redetected is not None:
-            loser_keys = {key for _, key in loser_literals.values()}
-            for item in redetected["items"]:
-                for side in item["sides"]:
-                    if _claim_key(side["claim"]) in loser_keys:
-                        remaining += 1
+            for redetected_item in redetected["items"]:
+                redetected_keys = {
+                    _claim_key(side["claim"]) for side in redetected_item["sides"]
+                }
+                for contradiction_id, loser_key in loser_keys.items():
+                    if loser_key in redetected_keys:
+                        remaining[contradiction_id] += 1
     return remaining
 
 
@@ -302,11 +317,16 @@ def process(payload, config):
             }
         )
 
-    remaining = _residual_check(contradictions["items"], results, corpus, config)
-    if remaining > 0:
-        for result in results:
-            if result["result"] == "fixed":
-                result["result"] = "failed"
+    remaining_by_id = _residual_per_item(
+        contradictions["items"], results, corpus, config
+    )
+    remaining = sum(remaining_by_id.values())
+    for result in results:
+        if (
+            result["result"] == "fixed"
+            and remaining_by_id.get(result["contradiction_id"], 0) > 0
+        ):
+            result["result"] = "failed"
 
     fixed_count = sum(1 for result in results if result["result"] == "fixed")
     record = {

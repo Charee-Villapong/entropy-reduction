@@ -210,9 +210,8 @@ def process(payload, config):
         raise ValueError("入力に documents がありません")
     if not isinstance(documents, list):
         raise ValueError("documents はリストでなければなりません")
-    if not documents:
-        return {"kind": "contradictions", "version": 1, "items": []}
 
+    # 埋め込み設定は入力が空でも検証する（§10.1：欠ければ ValueError）。
     model = _config_get(config, "embedding_model")
     if not model:
         raise ValueError("埋め込み経路には設定 embedding_model が必要です")
@@ -223,6 +222,9 @@ def process(payload, config):
     # embedding_chunk_chars は detect と設定キーを共通化するための
     # 必須キー（本ユニットは文単位で埋め込むため分割には使わない）。
     _required_embedding_value(config, "embedding_chunk_chars")
+
+    if not documents:
+        return {"kind": "contradictions", "version": 1, "items": []}
 
     statements = _collect_statements(documents)
     if len(statements) < 2:

@@ -1,8 +1,9 @@
-"""resolve unit -- SPEC §10.2 / §10.6 (C2, C4).
+"""resolve unit -- SPEC §10.2 / §10.6 (C2, C4, C6).
 
-方向判定の優先順位：①本人の過去の会話（conversation）→
-②実行側の実態（runtime）→ ③文書内の整合（consistency）→
-④修正の新旧（recency）。どれでも決められなければ escalate。
+方向判定の優先順位：①時間軸つきの実態優先 → ②本人の過去の
+会話（conversation）→ ③実行側の実態（runtime）。支持数の多数決
+は使わず、新旧だけでも決めない。どれでも決められなければ
+escalate（Issue #2 で改訂）。
 """
 
 import pytest
@@ -102,23 +103,26 @@ def test_runtime_fact_decides_when_no_conversation(unit):
     assert item["basis"] == "runtime"
 
 
-def test_consistency_decides_by_support(unit):
+def test_support_majority_no_longer_decides(unit):
+    # Issue #2（C6）：支持数の多数決は廃止。証拠が無ければ escalate。
     resolve = unit("resolve")
     payload = _payload(_contradictions(support_a=1, support_b=3))
     item = _only_item(resolve.process(payload, {}))
-    assert item["status"] == "decided"
-    assert item["winner"] == "b"
-    assert item["basis"] == "consistency"
+    assert item["status"] == "escalate"
+    assert item["winner"] is None
+    assert item["basis"] is None
 
 
-def test_recency_decides_when_support_ties(unit):
+def test_recency_alone_no_longer_decides(unit):
+    # Issue #2（C6）：新旧だけでは決めず escalate。
     resolve = unit("resolve")
     payload = _payload(
         _contradictions(support_a=2, support_b=2, modified_a=30, modified_b=2)
     )
     item = _only_item(resolve.process(payload, {}))
-    assert item["winner"] == "b"
-    assert item["basis"] == "recency"
+    assert item["status"] == "escalate"
+    assert item["winner"] is None
+    assert item["basis"] is None
 
 
 def test_escalate_when_nothing_decides(unit):
@@ -158,9 +162,11 @@ def test_unrelated_conversation_record_is_ignored(unit):
         ],
     )
     item = _only_item(resolve.process(payload, {}))
-    # 一致しない記録は根拠にならず、整合性（支持数）で決まる。
-    assert item["winner"] == "b"
-    assert item["basis"] == "consistency"
+    # 一致しない記録は根拠にならず、他に証拠も無いため escalate
+    # （Issue #2：支持数の多数決は使わない）。
+    assert item["status"] == "escalate"
+    assert item["winner"] is None
+    assert item["basis"] is None
 
 
 def test_output_validates_with_contracts(unit):

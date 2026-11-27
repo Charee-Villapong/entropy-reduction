@@ -37,6 +37,8 @@ _VALUE_RE = re.compile(
 _PER_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(週間|日|時間|分|秒)\s*(?:あたり|当たり)\s*")
 # 時間単位の秒への換算係数（§10.1。集約はここ一箇所だけ）。
 _TIME_UNIT_SECONDS = {"秒": 1, "分": 60, "時間": 3600, "日": 86400, "週間": 604800}
+# 他ユニット（resolve の証拠検証など）が期間単位の判定に使う公開名。
+TIME_UNIT_SECONDS = _TIME_UNIT_SECONDS
 _NO_LIMIT_PHRASES = (
     "絞らない",
     "絞りません",

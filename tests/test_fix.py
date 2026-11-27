@@ -258,10 +258,14 @@ def test_residual_failure_is_scoped_to_the_item_with_residue(unit, git_repo):
     """残存がある相反だけが failed になり、他の fixed は維持される（§10.3）."""
     fix = unit("fix")
     _setup_repo(git_repo)
-    _commit_file(git_repo, "docs/c.md", "# 会議\n\n定例会議は週2回開催する。\n")
+    # c.md には負け側の文が2か所ある。記録された行（3行目）は書き
+    # 換わるが、related に載っていない5行目が残存確認で残る。
+    _commit_file(
+        git_repo,
+        "docs/c.md",
+        "# 会議\n\n定例会議は週2回開催する。\n\n定例会議は週2回開催する。\n",
+    )
     _commit_file(git_repo, "docs/d.md", "# 会議\n\n定例会議は週1回開催する。\n")
-    # related に載っていない第三の文書に、contra-2 の負け側の主張が残る。
-    _commit_file(git_repo, "docs/e.md", "# 会議\n\n定例会議は週2回開催する。\n")
 
     contradictions = _contradictions()
     contradictions["items"].append(

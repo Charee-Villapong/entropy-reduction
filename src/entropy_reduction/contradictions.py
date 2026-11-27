@@ -149,6 +149,10 @@ def claim_key(claim):
         normalized_value = value
     per = claim.get("per")
     if per:
+        if per["unit"] not in _TIME_UNIT_SECONDS:
+            raise ValueError(
+                f"per.unit は期間の単位でなければなりません: {per['unit']!r}"
+            )
         normalized_per = _normalized(per["value"] * _TIME_UNIT_SECONDS[per["unit"]])
     else:
         normalized_per = None

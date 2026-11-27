@@ -11,6 +11,9 @@
   と食い違う場合は推測で書き換えず ``failed`` とする。
 - git ガード：書き換え対象ファイルのいずれかが git の追跡対象
   でなければ、その相反は ``skipped_not_in_git`` とする。
+- リポジトリ境界ガード：関係ファイルが別リポジトリにまたがる
+  相反は、decided でも自動修正せず ``escalated``（本人行き）と
+  する。自動修正は同一リポジトリ内のみ。
 - escalate の相反は書き換えず ``escalated`` とする。
 - 書き換え後は対象コーパスを再検索し、負け側の主張が主張として
   抽出できる形で残っていないことを相反ごとに確認する（残存
@@ -100,6 +103,23 @@ def _is_git_tracked(path):
 
 def _claim_key(claim):
     return (claim["form"], claim["value"], claim["unit"])
+
+
+def _repository_of(target):
+    """対象パスの先頭セグメント（走査対象＝リポジトリ名）を返す。"""
+    return target.split("/", 1)[0]
+
+
+def _same_repository(item):
+    """相反の関係ファイルが全て同一リポジトリ内にあるかを返す。
+
+    別リポジトリ同士では、正当に異なるルール同士を相反と誤検出
+    して自動修正で潰す危険があるため、自動修正は同一リポジトリ
+    内に限る（SPEC §10.3）。
+    """
+    repositories = {_repository_of(side["target"]) for side in item["sides"]}
+    repositories.update(_repository_of(entry["target"]) for entry in item["related"])
+    return len(repositories) == 1
 
 
 def _split_prefix(line):
@@ -305,6 +325,9 @@ def process(payload, config):
             item["sides"][1] if resolution.get("winner") == "a" else item["sides"][0]
         )
         if resolution["status"] == "escalate":
+            outcome = "escalated"
+        elif not _same_repository(item):
+            # 別リポジトリにまたがる相反は自動修正せず本人行きにする。
             outcome = "escalated"
         else:
             outcome = _fix_one(item, resolution, corpus)

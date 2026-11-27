@@ -123,7 +123,12 @@ def test_full_flow_detect_resolve_fix_verify(unit, fake_embeddings, tmp_path):
 
     updated_design = (repo / "docs/design.md").read_text(encoding="utf-8")
     assert "最大3件" not in updated_design
-    assert "案を絞らない" in updated_design
+    # Issue #2（C7）：解消の基本形は削除であり、勝ち側の文が複製
+    # されることはない。正しいルールは rules.md 側に残る。
+    assert "案を絞らない" not in updated_design
+    assert record["items"][0]["method"] == "delete"
+    rules_now = (repo / "docs/rules.md").read_text(encoding="utf-8")
+    assert "案を絞らない" in rules_now
 
     # 4. 再検出で相反が消えている（C3）
     updated_documents = [

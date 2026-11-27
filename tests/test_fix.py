@@ -1,7 +1,8 @@
-"""fix unit -- SPEC §10.3 / §10.6 (C2, C3, C4).
+"""fix unit -- SPEC §10.3 / §10.6 (C2, C3, C4, C7, C8).
 
-書き換えは git 追跡対象のファイルに限り、負け側の文を勝ち側の文へ
-置き換えて統一する。書き換え後は残存確認（負け側リテラルの再検索）
+解消は git 追跡対象のファイルに限り、基本形は負け側の文の削除
+（4層ガードを満たす場合）。ガードを満たさなければ主張リテラル
+だけの部分置換に落ちる。解消後は残存確認（負け側の主張の再検索）
 を行う。テストは tmp の git リポジトリで実ファイルに対して行う。
 """
 
@@ -102,7 +103,10 @@ def _setup_repo(git_repo):
     _commit_file(git_repo, "docs/b.md", f"# 企画\n\n{WINNER_TEXT}\n")
 
 
-def test_fix_replaces_loser_statement_and_verifies_no_residue(unit, git_repo):
+def test_fix_deletes_loser_statement_and_verifies_no_residue(unit, git_repo):
+    # Issue #2（C7）：解消の基本形は削除。負け側の行が消え、勝ち側
+    # の文が複製されることはない（同じ指示を残すとエントロピーが
+    # 上がるため）。
     fix = unit("fix")
     _setup_repo(git_repo)
     result = fix.process(
@@ -112,18 +116,21 @@ def test_fix_replaces_loser_statement_and_verifies_no_residue(unit, git_repo):
     assert result["kind"] == "fix_record"
     item = result["items"][0]
     assert item["result"] == "fixed"
+    assert item["method"] == "delete"
     assert item["target"] == "docs/a.md"
     assert result["counts"] == {"total": 1, "fixed": 1}
     assert result["residual_check"]["performed"] is True
     assert result["residual_check"]["remaining"] == 0
     assert result["requires_preservation_refresh"] is True
     updated = (git_repo / "docs/a.md").read_text(encoding="utf-8")
-    # 箇条書き記号は保ち、文は勝ち側へ統一される。負け側は残らない。
-    assert f"- {WINNER_TEXT}" in updated
+    assert LOSER_TEXT not in updated
+    assert WINNER_TEXT not in updated
     assert "最大3件" not in updated
+    winner = (git_repo / "docs/b.md").read_text(encoding="utf-8")
+    assert WINNER_TEXT in winner
 
 
-def test_fix_also_aligns_related_mentions(unit, git_repo):
+def test_fix_also_deletes_related_mentions(unit, git_repo):
     fix = unit("fix")
     _setup_repo(git_repo)
     _commit_file(git_repo, "docs/c.md", f"# 企画\n\n{LOSER_TEXT}\n")
@@ -136,8 +143,10 @@ def test_fix_also_aligns_related_mentions(unit, git_repo):
         _config(git_repo),
     )
     assert result["items"][0]["result"] == "fixed"
+    assert result["items"][0]["method"] == "delete"
     updated = (git_repo / "docs/c.md").read_text(encoding="utf-8")
-    assert WINNER_TEXT in updated
+    assert LOSER_TEXT not in updated
+    assert WINNER_TEXT not in updated
     assert "最大3件" not in updated
 
 
@@ -251,7 +260,10 @@ def test_residual_check_ignores_loser_literal_inside_winner_value(unit, git_repo
     assert result["residual_check"]["remaining"] == 0
     assert result["requires_preservation_refresh"] is True
     updated = (git_repo / "docs/a.md").read_text(encoding="utf-8")
-    assert "最大13件" in updated
+    # 負け側の行は削除され、勝ち側の文（最大13件）は b.md に残る。
+    assert "最大3件" not in updated
+    winner = (git_repo / "docs/b.md").read_text(encoding="utf-8")
+    assert "最大13件" in winner
 
 
 def test_cross_repository_contradiction_is_escalated_not_fixed(unit, tmp_path):

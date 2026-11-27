@@ -96,8 +96,9 @@ RESOLUTION_BASES = frozenset({"conversation", "runtime", "consistency", "recency
 RESOLUTION_ITEM_KEYS = ("contradiction_id", "status", "winner", "basis", "reason")
 WINNERS = frozenset({"a", "b"})
 
-FIX_ITEM_KEYS = ("contradiction_id", "target", "result")
+FIX_ITEM_KEYS = ("contradiction_id", "target", "result", "method")
 FIX_RESULTS = frozenset({"fixed", "escalated", "skipped_not_in_git", "failed"})
+FIX_METHODS = frozenset({"delete", "partial_replace"})
 FIX_COUNT_KEYS = ("total", "fixed")
 RESIDUAL_CHECK_KEYS = ("performed", "remaining")
 
@@ -438,6 +439,11 @@ def validate_fix_record(payload):
         _require_keys(item, FIX_ITEM_KEYS, context)
         if item["result"] not in FIX_RESULTS:
             _fail(f"{context}.result が不正です: {item['result']!r}")
+        if item["result"] == "fixed":
+            if item["method"] not in FIX_METHODS:
+                _fail(f"{context}.method が不正です: {item['method']!r}")
+        elif item["method"] is not None:
+            _fail(f"{context}: fixed でない項目の method は null でなければなりません")
     _require_keys(payload.get("counts"), FIX_COUNT_KEYS, "counts")
     for key in FIX_COUNT_KEYS:
         value = payload["counts"][key]

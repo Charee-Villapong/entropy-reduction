@@ -844,7 +844,11 @@ def _do_scan_contradictions(args, config):
             entry["removed_literals"] = _removed_literals(root, relative, is_git)
             documents.append(entry)
 
-    result = contradictions.process({"documents": documents}, config)
+    payload = {"documents": documents}
+    suppressions = _load_contradiction_suppressions(config)
+    if suppressions is not None:
+        payload["suppressed_pairs"] = suppressions
+    result = contradictions.process(payload, config)
 
     if args.workdir:
         workdir = _expand_path(args.workdir)
@@ -861,7 +865,27 @@ def _do_scan_contradictions(args, config):
         "run_date": today,
         "contradictions_total": len(result["items"]),
         "by_type": by_type,
+        "suppressed_count": result.get("suppressed_count", 0),
     }
+
+
+def _load_contradiction_suppressions(config):
+    """却下済みペア（contradiction_suppressions.json）を読む（§10.5）.
+
+    ファイルが無ければ None（抑制なし）。壊れた JSON や列でない
+    内容は ValueError とする（fail-closed）。
+    """
+    state_dir = _expand_path(_config_get(config, "cycle_state_dir"))
+    path = state_dir / "contradiction_suppressions.json"
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"contradiction_suppressions.json が読めません: {error}")
+    if not isinstance(data, list):
+        raise ValueError("contradiction_suppressions.json は列でなければなりません")
+    return data
 
 
 def _build_parser():

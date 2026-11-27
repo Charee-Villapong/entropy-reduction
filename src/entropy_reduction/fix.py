@@ -263,13 +263,14 @@ def _fix_one(item, resolution, corpus):
     winner_lines = corpus.lines_for(winner_side["target"], winner_side["target"])
     if winner_lines is None:
         return "failed", None
-    winner_index = (
-        corpus.adjusted_line(winner_side["target"], winner_side["line"]) - 1
-    )
+    winner_index = corpus.adjusted_line(winner_side["target"], winner_side["line"]) - 1
     if not (0 <= winner_index < len(winner_lines)):
         return "failed", None
     winner_claim = _line_claim(winner_lines[winner_index])
-    if winner_claim is None or contradictions_unit.claim_key(winner_claim) != winner_key:
+    if (
+        winner_claim is None
+        or contradictions_unit.claim_key(winner_claim) != winner_key
+    ):
         return "failed", None
     winner_literal = winner_claim["literal"]
     winner_point = (winner_side["target"], winner_side["line"])

@@ -326,7 +326,9 @@ def _check_claim(claim, context):
         if not isinstance(per, dict):
             _fail(f"{context}.per は dict でなければなりません")
         if not _is_number(per.get("value")):
-            _fail(f"{context}.per.value は数値でなければなりません: {per.get('value')!r}")
+            _fail(
+                f"{context}.per.value は数値でなければなりません: {per.get('value')!r}"
+            )
         if not isinstance(per.get("unit"), str) or per.get("unit") == "":
             _fail(f"{context}.per.unit は空でない文字列でなければなりません")
 

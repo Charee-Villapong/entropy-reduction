@@ -210,9 +210,7 @@ def _suppressed_key_set(payload):
             raise ValueError(f"{context} には a と b が必要です: {entry!r}")
         _validate_suppressed_claim(entry["a"], f"{context}.a")
         _validate_suppressed_claim(entry["b"], f"{context}.b")
-        key_set.add(
-            frozenset((claim_key(entry["a"]), claim_key(entry["b"])))
-        )
+        key_set.add(frozenset((claim_key(entry["a"]), claim_key(entry["b"]))))
     return key_set
 
 

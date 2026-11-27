@@ -104,13 +104,9 @@ def _decide(item, conversation_records, runtime_facts):
     dated_facts = [(date, side) for date, side in parsed_facts if date is not None]
     if dated_facts:
         latest_fact_date = max(date for date, _ in dated_facts)
-        latest_record_date = max(
-            (date for date, _ in dated_records), default=None
-        )
+        latest_record_date = max((date for date, _ in dated_records), default=None)
         if latest_record_date is None or latest_fact_date > latest_record_date:
-            winners = {
-                side for date, side in dated_facts if date == latest_fact_date
-            }
+            winners = {side for date, side in dated_facts if date == latest_fact_date}
             if len(winners) == 1:
                 return winners.pop(), "runtime"
 

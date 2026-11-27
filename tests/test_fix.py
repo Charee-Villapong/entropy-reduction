@@ -254,6 +254,42 @@ def test_residual_check_ignores_loser_literal_inside_winner_value(unit, git_repo
     assert "最大13件" in updated
 
 
+def test_cross_repository_contradiction_is_escalated_not_fixed(unit, tmp_path):
+    """別リポジトリにまたがる相反は decided でも自動修正しない（§10.3）.
+
+    リポジトリが違えば正当に異なるルール同士がありうるため、
+    書き換えず escalated（本人行き）として記録する。
+    """
+    fix = unit("fix")
+    repo_a = tmp_path / "repo-a"
+    repo_b = tmp_path / "repo-b"
+    for repo in (repo_a, repo_b):
+        repo.mkdir()
+        _git(repo, "init", "-q")
+        _git(repo, "config", "user.email", "test@example.invalid")
+        _git(repo, "config", "user.name", "test")
+    _commit_file(repo_a, "docs/a.md", f"# 企画\n\n- {LOSER_TEXT}\n")
+    _commit_file(repo_b, "docs/b.md", f"# 企画\n\n{WINNER_TEXT}\n")
+
+    contradictions = _contradictions()
+    sides = contradictions["items"][0]["sides"]
+    sides[0]["target"] = "repo-b/docs/b.md"
+    sides[1]["target"] = "repo-a/docs/a.md"
+    config = {
+        "execute_root": str(tmp_path),
+        "execute_target_bases": {"repo-a": str(repo_a), "repo-b": str(repo_b)},
+    }
+    result = fix.process(
+        {"resolutions": _resolutions(), "contradictions": contradictions},
+        config,
+    )
+    assert result["items"][0]["result"] == "escalated"
+    assert result["counts"]["fixed"] == 0
+    assert result["requires_preservation_refresh"] is False
+    unchanged = (repo_a / "docs/a.md").read_text(encoding="utf-8")
+    assert LOSER_TEXT in unchanged
+
+
 def test_residual_failure_is_scoped_to_the_item_with_residue(unit, git_repo):
     """残存がある相反だけが failed になり、他の fixed は維持される（§10.3）."""
     fix = unit("fix")

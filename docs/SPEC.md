@@ -188,7 +188,7 @@
 - **ペア選択**：主張を持つ文だけを埋め込み経路（§7.2 と同じ設定キー・順位と相対評価の方式）でベクトル化し、類似ペアを選ぶ。ペアの2文の主張が食い違う場合に相反とする：数値主張同士で単位が同じで値が異なる、または数値主張と無制限主張の組み合わせ。値が一致するペア・主張を持たない文は相反にしない。
 - **3種の分類**（`type`）：同一文書・同一節内 → `within_section`。それ以外で、履歴の証拠（片側の主張リテラルが他方のファイルの `removed_literals` に含まれる）がある、または支持数で勝る側が2件以上あり負ける側の文書が勝る側の最新文書より古い → `leftover`（修正の残り物）。それ以外 → `cross_section`。
 - **支持数**：各相反について、コーパス全体の主張つき文の中で各側の主張（形・値・単位）と一致する文の件数を `support`（`a`／`b`）として数える。方向判定（§10.2）の整合性判定の材料であり、検出段では判断に使わない。
-- **出力（contradictions）**：`items[]` は `id`（contra-1, …の決定的な連番）／`type`／`sides`（ちょうど2要素。各要素は `target`／`section`（見出しパス）／`line`（1始まりの行番号）／`claim`（`form`＝`value`|`no_limit`、`value`＝数値または null、`unit`＝単位または null、`literal`））／`similarity`／`support`／`modified_days_ago`（`a`／`b` それぞれの文書の最終更新からの日数。不明なら null）／`related`（同じ主張を持つ関連文の列。各要素は `target`／`line`／`side`＝`a`|`b`。§10.3 の一括そろえに使う）。判定の欄（winner 等）を含んではいけない（第1層は判断を入れない）。
+- **出力（contradictions）**：`items[]` は `id`（contra-1, …の決定的な連番）／`type`／`sides`（ちょうど2要素。各要素は `target`／`section`（見出しパス）／`line`（1始まりの行番号）／`claim`（`form`＝`value`|`no_limit`、`value`＝数値または null、`unit`＝単位または null、`literal`））／`similarity`／`support`／`modified_days_ago`（`a`／`b` それぞれの文書の最終更新からの日数。不明なら null）／`related`（同じ主張を持ち、かつその側の代表文との類似度が足切り（`embedding_min_similarity`）以上の関連文の列。各要素は `target`／`line`／`side`＝`a`|`b`。話題の違う同値の文を巻き込まないための類似度ゲートであり、§10.3 の一括そろえに使う）。判定の欄（winner 等）を含んではいけない（第1層は判断を入れない）。
 - 埋め込み経路の設定キーは §4 の埋め込みキーと共通とし、実行時に欠ければ ValueError とする（detect と同じ）。
 
 ### 10.2 方向判定（resolve、第2層・本人判断なし）

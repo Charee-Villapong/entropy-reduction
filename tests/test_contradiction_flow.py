@@ -41,6 +41,7 @@ def fake_embeddings(monkeypatch):
     import entropy_reduction.embeddings as embeddings
 
     monkeypatch.setattr(embeddings, "embed_texts", _fake_embed)
+    monkeypatch.setattr(embeddings, "pca_reduce", lambda vectors, n: vectors)
     return embeddings
 
 
@@ -72,7 +73,10 @@ def test_full_flow_detect_resolve_fix_verify(unit, fake_embeddings, tmp_path):
         "# 進め方\n\n企画考案と上長審査では、案を絞らない。\n"
         "\n## 補足\n\n予算は最大300円とする。\n"
     )
-    for relative, text in (("docs/design.md", design_text), ("docs/rules.md", rules_text)):
+    for relative, text in (
+        ("docs/design.md", design_text),
+        ("docs/rules.md", rules_text),
+    ):
         path = repo / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")

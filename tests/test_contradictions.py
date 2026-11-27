@@ -45,6 +45,10 @@ def fake_embeddings(monkeypatch):
     import entropy_reduction.embeddings as embeddings
 
     monkeypatch.setattr(embeddings, "embed_texts", _fake_embed)
+    # フェイクのベクトルは低次元で圧縮不要のため、pca_reduce は
+    # 恒等写像に差し替える（pca_reduce 自体は test_embeddings が
+    # numpy のある環境で検証する。既存テストと同じ切り分け）。
+    monkeypatch.setattr(embeddings, "pca_reduce", lambda vectors, n: vectors)
     return embeddings
 
 
@@ -100,9 +104,7 @@ def test_detects_within_section_contradiction(unit, fake_embeddings):
     assert all(side["section"] == "企画会議 > 進め方" for side in sides)
 
 
-def test_detects_cross_section_contradiction_in_one_document(
-    unit, fake_embeddings
-):
+def test_detects_cross_section_contradiction_in_one_document(unit, fake_embeddings):
     contradictions = unit("contradictions")
     text = (
         "# 企画会議\n"
@@ -131,9 +133,7 @@ def test_detects_cross_file_contradiction(unit, fake_embeddings):
     contradictions = unit("contradictions")
     doc_a = _rule_doc("docs/a.md", RULE_3)
     doc_b = _rule_doc("docs/b.md", RULE_5, filler=FILLER_BUDGET)
-    result = contradictions.process(
-        _payload([doc_a, doc_b]), dict(EMBEDDING_CONFIG)
-    )
+    result = contradictions.process(_payload([doc_a, doc_b]), dict(EMBEDDING_CONFIG))
     assert len(result["items"]) == 1
     item = result["items"][0]
     assert item["type"] == "cross_section"
@@ -146,9 +146,7 @@ def test_detects_limit_vs_no_limit_like_the_real_case(unit, fake_embeddings):
     contradictions = unit("contradictions")
     doc_a = _rule_doc("docs/design.md", RULE_3)
     doc_b = _rule_doc("docs/rules.md", RULE_NO_LIMIT, filler=FILLER_BUDGET)
-    result = contradictions.process(
-        _payload([doc_a, doc_b]), dict(EMBEDDING_CONFIG)
-    )
+    result = contradictions.process(_payload([doc_a, doc_b]), dict(EMBEDDING_CONFIG))
     assert len(result["items"]) == 1
     forms = sorted(side["claim"]["form"] for side in result["items"][0]["sides"])
     assert forms == ["no_limit", "value"]
@@ -158,9 +156,7 @@ def test_no_contradiction_when_values_agree(unit, fake_embeddings):
     contradictions = unit("contradictions")
     doc_a = _rule_doc("docs/a.md", RULE_3)
     doc_b = _rule_doc("docs/b.md", RULE_3, filler=FILLER_BUDGET)
-    result = contradictions.process(
-        _payload([doc_a, doc_b]), dict(EMBEDDING_CONFIG)
-    )
+    result = contradictions.process(_payload([doc_a, doc_b]), dict(EMBEDDING_CONFIG))
     assert result["items"] == []
 
 
@@ -168,9 +164,7 @@ def test_no_contradiction_across_unrelated_topics(unit, fake_embeddings):
     contradictions = unit("contradictions")
     doc_a = _doc("docs/a.md", f"# 予算\n\n{FILLER_BUDGET}\n")
     doc_b = _rule_doc("docs/b.md", RULE_5)
-    result = contradictions.process(
-        _payload([doc_a, doc_b]), dict(EMBEDDING_CONFIG)
-    )
+    result = contradictions.process(_payload([doc_a, doc_b]), dict(EMBEDDING_CONFIG))
     assert result["items"] == []
 
 
@@ -192,9 +186,7 @@ def test_leftover_classification_by_support_and_age(unit, fake_embeddings):
     assert sorted(support.values()) == [1, 2]
 
 
-def test_leftover_classification_by_removed_literal_history(
-    unit, fake_embeddings
-):
+def test_leftover_classification_by_removed_literal_history(unit, fake_embeddings):
     contradictions = unit("contradictions")
     doc_old = _rule_doc("docs/old.md", RULE_3)
     doc_new = _rule_doc(
@@ -216,9 +208,7 @@ def test_output_shape_d4_and_no_verdict(unit, fake_embeddings):
     contradictions = unit("contradictions")
     doc_a = _rule_doc("docs/a.md", RULE_3)
     doc_b = _rule_doc("docs/b.md", RULE_5, filler=FILLER_BUDGET)
-    result = contradictions.process(
-        _payload([doc_a, doc_b]), dict(EMBEDDING_CONFIG)
-    )
+    result = contradictions.process(_payload([doc_a, doc_b]), dict(EMBEDDING_CONFIG))
     assert contracts.validate(result) is None
     for item in result["items"]:
         assert "winner" not in item

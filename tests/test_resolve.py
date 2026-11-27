@@ -76,8 +76,14 @@ def test_latest_conversation_record_wins(unit):
     payload = _payload(
         _contradictions(),
         conversation_records=[
-            {"date": "2026-11-01", "claim": {"form": "value", "value": 5, "unit": "件"}},
-            {"date": "2026-11-20", "claim": {"form": "value", "value": 3, "unit": "件"}},
+            {
+                "date": "2026-11-01",
+                "claim": {"form": "value", "value": 5, "unit": "件"},
+            },
+            {
+                "date": "2026-11-20",
+                "claim": {"form": "value", "value": 3, "unit": "件"},
+            },
         ],
     )
     item = _only_item(resolve.process(payload, {}))
@@ -129,8 +135,14 @@ def test_escalate_when_same_day_records_support_both_sides(unit):
     payload = _payload(
         _contradictions(support_a=1, support_b=1),
         conversation_records=[
-            {"date": "2026-11-20", "claim": {"form": "value", "value": 3, "unit": "件"}},
-            {"date": "2026-11-20", "claim": {"form": "value", "value": 5, "unit": "件"}},
+            {
+                "date": "2026-11-20",
+                "claim": {"form": "value", "value": 3, "unit": "件"},
+            },
+            {
+                "date": "2026-11-20",
+                "claim": {"form": "value", "value": 5, "unit": "件"},
+            },
         ],
     )
     item = _only_item(resolve.process(payload, {}))
@@ -162,14 +174,18 @@ def test_output_validates_with_contracts(unit):
 def test_invalid_inputs_raise_value_error(unit):
     resolve = unit("resolve")
     with pytest.raises(ValueError):
-        resolve.process({"contradictions": {"kind": "candidates", "version": 1, "items": []}}, {})
+        resolve.process(
+            {"contradictions": {"kind": "candidates", "version": 1, "items": []}}, {}
+        )
     with pytest.raises(ValueError):
         resolve.process("not-a-dict", {})
     with pytest.raises(ValueError):
         resolve.process(
             _payload(
                 _contradictions(),
-                conversation_records=[{"claim": {"form": "value", "value": 3, "unit": "件"}}],
+                conversation_records=[
+                    {"claim": {"form": "value", "value": 3, "unit": "件"}}
+                ],
             ),
             {},
         )

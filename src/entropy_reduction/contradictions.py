@@ -7,10 +7,14 @@
 
 処理：文書を見出しで節に分け、コードフェンス内を除く各行を「文」
 として主張（claim）を機械抽出する。主張は2種：数値主張（数値＋
-単位）と無制限主張（「絞らない」等）。主張を持つ文だけを埋め込み
-経路（detect と同じ設定キー・順位と相対評価の方式）でベクトル化
-し、類似ペアを選ぶ。ペアの主張が食い違う場合に相反とし、3種
-（within_section／cross_section／leftover）に分類する。
+単位）と無制限主張（「絞らない」等）。数値主張は「1日あたり3回」
+のような分母（per）を持ちうる。時間単位は秒へ換算して主張の
+同一性（主張キー）と相反を判定する（Issue #2／§10.1）。主張を
+持つ文だけを埋め込み経路（detect と同じ設定キー・順位と相対評価
+の方式）でベクトル化し、類似ペアを選ぶ。ペアの主張が食い違う
+場合に相反とし、3種（within_section／cross_section／leftover）
+に分類する。入力の ``suppressed_pairs``（却下済みペア）に一致
+する相反は検出せず ``suppressed_count`` に数える。
 
 第1層は判断を入れない。出力に判定の欄（winner 等）は含めず、
 本文の実値も載せない（載せるのは主張を示す最小の句＝主張
@@ -30,6 +34,9 @@ _VALUE_RE = re.compile(
     r"(?:最大|上限|最多|少なくとも|最低)?\s*(\d+(?:\.\d+)?)\s*"
     r"(件|回|人|名|週間|時間|分|秒|日|％|%|円|行|文字)"
 )
+_PER_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(週間|日|時間|分|秒)\s*(?:あたり|当たり)\s*")
+# 時間単位の秒への換算係数（§10.1。集約はここ一箇所だけ）。
+_TIME_UNIT_SECONDS = {"秒": 1, "分": 60, "時間": 3600, "日": 86400, "週間": 604800}
 _NO_LIMIT_PHRASES = (
     "絞らない",
     "絞りません",
@@ -59,22 +66,54 @@ def _required_embedding_value(config, key):
     return value
 
 
+def _as_number(text):
+    number = float(text)
+    return int(number) if number.is_integer() else number
+
+
+def _normalized(number):
+    """換算結果を、整数に丸められる場合は整数にして返す。"""
+    if isinstance(number, float) and number.is_integer():
+        return int(number)
+    return number
+
+
 def extract_claim(text):
     """文から主張を1つ抽出する。無ければ None。
 
     数値主張を優先し、無ければ無制限主張を探す。主張リテラルは
-    主張を示す最小の句（例：``最大3件``／``絞らない``）。
+    主張を示す最小の句（例：``最大3件``／``絞らない``）。「数値＋
+    期間単位＋あたり／当たり」の句の後に数値主張が続く場合は、
+    その句を分母（per）として主張に含め、リテラルも分母の句から
+    始める（例：``1日あたり最大3件``）。
     """
-    match = _VALUE_RE.search(text)
+    per = None
+    literal_start = None
+    match = None
+    per_match = _PER_RE.search(text)
+    if per_match is not None:
+        candidate = _VALUE_RE.search(text, per_match.end())
+        if candidate is not None:
+            per = {
+                "value": _as_number(per_match.group(1)),
+                "unit": per_match.group(2),
+            }
+            match = candidate
+            literal_start = per_match.start()
+    if match is None:
+        match = _VALUE_RE.search(text)
     if match is not None:
-        number = float(match.group(1))
-        value = int(number) if number.is_integer() else number
         unit = _UNIT_NORMALIZE.get(match.group(2), match.group(2))
+        if literal_start is None:
+            literal = match.group(0).strip()
+        else:
+            literal = text[literal_start : match.end()].strip()
         return {
             "form": "value",
-            "value": value,
+            "value": _as_number(match.group(1)),
             "unit": unit,
-            "literal": match.group(0).strip(),
+            "literal": literal,
+            "per": per,
         }
     for phrase in _NO_LIMIT_PHRASES:
         if phrase in text:
@@ -83,20 +122,96 @@ def extract_claim(text):
                 "value": None,
                 "unit": None,
                 "literal": phrase,
+                "per": None,
             }
     return None
 
 
-def _claim_key(claim):
-    return (claim["form"], claim["value"], claim["unit"])
+def claim_key(claim):
+    """主張の同一性を表すキー（§10.1）を返す。
+
+    時間単位の値と分母は秒へ換算して正規化する（「60秒」と「1分」
+    は同一の主張）。``per`` が欠落した主張は null とみなす。返り値
+    は (form, 次元, 正規化した値, 正規化した分母) で、次元は時間
+    単位なら ``time``、それ以外は単位そのもの。
+    """
+    if claim.get("form") != "value":
+        return ("no_limit", None, None, None)
+    unit = claim.get("unit")
+    value = claim.get("value")
+    if unit in _TIME_UNIT_SECONDS:
+        dimension = "time"
+        normalized_value = _normalized(value * _TIME_UNIT_SECONDS[unit])
+    else:
+        dimension = unit
+        normalized_value = value
+    per = claim.get("per")
+    if per:
+        normalized_per = _normalized(per["value"] * _TIME_UNIT_SECONDS[per["unit"]])
+    else:
+        normalized_per = None
+    return ("value", dimension, normalized_value, normalized_per)
 
 
 def _claims_conflict(claim_a, claim_b):
     if claim_a["form"] == "value" and claim_b["form"] == "value":
-        return (
-            claim_a["unit"] == claim_b["unit"] and claim_a["value"] != claim_b["value"]
-        )
+        key_a = claim_key(claim_a)
+        key_b = claim_key(claim_b)
+        return key_a[1] == key_b[1] and key_a != key_b
     return claim_a["form"] != claim_b["form"]
+
+
+def _validate_suppressed_claim(claim, context):
+    """suppressed_pairs の主張1件を検証する。不正は ValueError。"""
+    if not isinstance(claim, dict):
+        raise ValueError(f"{context} は dict でなければなりません: {claim!r}")
+    form = claim.get("form")
+    if form not in contracts.CLAIM_FORMS:
+        raise ValueError(f"{context}.form が不正です: {form!r}")
+    if form == "value":
+        value = claim.get("value")
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            raise ValueError(f"{context}.value が不正です: {value!r}")
+        unit = claim.get("unit")
+        if not isinstance(unit, str) or unit == "":
+            raise ValueError(f"{context}.unit が不正です: {unit!r}")
+    else:
+        if claim.get("value") is not None or claim.get("unit") is not None:
+            raise ValueError(f"{context} は no_limit の形が不正です: {claim!r}")
+    per = claim.get("per")
+    if per is not None:
+        if not isinstance(per, dict):
+            raise ValueError(f"{context}.per が不正です: {per!r}")
+        per_value = per.get("value")
+        if not isinstance(per_value, (int, float)) or isinstance(per_value, bool):
+            raise ValueError(f"{context}.per.value が不正です: {per_value!r}")
+        per_unit = per.get("unit")
+        if per_unit not in _TIME_UNIT_SECONDS:
+            raise ValueError(f"{context}.per.unit が不正です: {per_unit!r}")
+        if form != "value":
+            raise ValueError(f"{context}.per は数値主張だけが持てます: {claim!r}")
+
+
+def _suppressed_key_set(payload):
+    """入力の suppressed_pairs を主張キーの組の集合にして返す。"""
+    suppressed = payload.get("suppressed_pairs")
+    if suppressed is None:
+        return set()
+    if not isinstance(suppressed, list):
+        raise ValueError("suppressed_pairs はリストでなければなりません")
+    key_set = set()
+    for index, entry in enumerate(suppressed):
+        context = f"suppressed_pairs[{index}]"
+        if not isinstance(entry, dict):
+            raise ValueError(f"{context} は dict でなければなりません: {entry!r}")
+        if "a" not in entry or "b" not in entry:
+            raise ValueError(f"{context} には a と b が必要です: {entry!r}")
+        _validate_suppressed_claim(entry["a"], f"{context}.a")
+        _validate_suppressed_claim(entry["b"], f"{context}.b")
+        key_set.add(
+            frozenset((claim_key(entry["a"]), claim_key(entry["b"])))
+        )
+    return key_set
 
 
 def split_statements(text):
@@ -185,9 +300,9 @@ def _classify(side_a, side_b, support, newest_age_by_claim):
         return "leftover"
     if support["a"] != support["b"]:
         if support["a"] > support["b"]:
-            winner_key, loser = _claim_key(side_a["claim"]), side_b
+            winner_key, loser = claim_key(side_a["claim"]), side_b
         else:
-            winner_key, loser = _claim_key(side_b["claim"]), side_a
+            winner_key, loser = claim_key(side_b["claim"]), side_a
         winner_support = max(support["a"], support["b"])
         winner_newest = newest_age_by_claim.get(winner_key)
         loser_age = loser["modified_days_ago"]
@@ -223,12 +338,22 @@ def process(payload, config):
     # 必須キー（本ユニットは文単位で埋め込むため分割には使わない）。
     _required_embedding_value(config, "embedding_chunk_chars")
 
+    suppressed_keys = _suppressed_key_set(payload)
+
+    def _empty_result():
+        return {
+            "kind": "contradictions",
+            "version": 1,
+            "items": [],
+            "suppressed_count": 0,
+        }
+
     if not documents:
-        return {"kind": "contradictions", "version": 1, "items": []}
+        return _empty_result()
 
     statements = _collect_statements(documents)
     if len(statements) < 2:
-        return {"kind": "contradictions", "version": 1, "items": []}
+        return _empty_result()
 
     vectors = embeddings.embed_texts([s["text"] for s in statements], model)
     reduced = embeddings.pca_reduce(vectors, pca_components)
@@ -238,7 +363,7 @@ def process(payload, config):
     support_by_claim = {}
     newest_age_by_claim = {}
     for statement in statements:
-        key = _claim_key(statement["claim"])
+        key = claim_key(statement["claim"])
         support_by_claim[key] = support_by_claim.get(key, 0) + 1
         age = statement["modified_days_ago"]
         if age is not None:
@@ -254,15 +379,19 @@ def process(payload, config):
         claim_b = statements[j]["claim"]
         if not _claims_conflict(claim_a, claim_b):
             continue
-        key_a, key_b = _claim_key(claim_a), _claim_key(claim_b)
-        group_key = (key_a, key_b) if key_a <= key_b else (key_b, key_a)
+        group_key = frozenset((claim_key(claim_a), claim_key(claim_b)))
         if group_key not in groups:
             groups[group_key] = []
             group_order.append(group_key)
         groups[group_key].append((i, j, similarity))
 
     items = []
+    suppressed_count = 0
     for group_key in group_order:
+        if group_key in suppressed_keys:
+            # 却下済みペア（本人が相反でないと判断済み）は混ぜない。
+            suppressed_count += 1
+            continue
         candidates = groups[group_key]
         # 代表ペア：類似度が最大、同点は (i, j) の小さい方。
         rep_i, rep_j, rep_similarity = min(
@@ -270,8 +399,8 @@ def process(payload, config):
         )
         side_a = statements[rep_i]
         side_b = statements[rep_j]
-        key_a = _claim_key(side_a["claim"])
-        key_b = _claim_key(side_b["claim"])
+        key_a = claim_key(side_a["claim"])
+        key_b = claim_key(side_b["claim"])
         support = {
             "a": support_by_claim.get(key_a, 0),
             "b": support_by_claim.get(key_b, 0),
@@ -280,7 +409,7 @@ def process(payload, config):
         for index, statement in enumerate(statements):
             if index in (rep_i, rep_j):
                 continue
-            key = _claim_key(statement["claim"])
+            key = claim_key(statement["claim"])
             if key == key_a:
                 rep_index, side_name = rep_i, "a"
             elif key == key_b:
@@ -324,7 +453,12 @@ def process(payload, config):
             }
         )
 
-    result = {"kind": "contradictions", "version": 1, "items": items}
+    result = {
+        "kind": "contradictions",
+        "version": 1,
+        "items": items,
+        "suppressed_count": suppressed_count,
+    }
     contracts.validate_contradictions(result)
     return result
 

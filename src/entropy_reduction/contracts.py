@@ -317,6 +317,17 @@ def _check_claim(claim, context):
             )
     if not isinstance(claim["literal"], str) or claim["literal"] == "":
         _fail(f"{context}.literal は空でない文字列でなければなりません")
+    # per（分母。§10.1）は任意キー。欠落は null とみなす（旧形式の互換）。
+    per = claim.get("per")
+    if per is not None:
+        if form != "value":
+            _fail(f"{context}.per は数値主張だけが持てます")
+        if not isinstance(per, dict):
+            _fail(f"{context}.per は dict でなければなりません")
+        if not _is_number(per.get("value")):
+            _fail(f"{context}.per.value は数値でなければなりません: {per.get('value')!r}")
+        if not isinstance(per.get("unit"), str) or per.get("unit") == "":
+            _fail(f"{context}.per.unit は空でない文字列でなければなりません")
 
 
 def _check_support_block(block, context):
@@ -330,6 +341,13 @@ def _check_support_block(block, context):
 def validate_contradictions(payload):
     """contradictions 形式（SPEC §10.1）を検証する。第1層は判定欄を持たない。"""
     _check_common(payload, "contradictions")
+    suppressed_count = payload.get("suppressed_count")
+    if suppressed_count is not None and (
+        not _is_int(suppressed_count) or suppressed_count < 0
+    ):
+        _fail(
+            f"suppressed_count は0以上の整数でなければなりません: {suppressed_count!r}"
+        )
     items = payload.get("items")
     if not isinstance(items, list):
         _fail("items はリストでなければなりません")

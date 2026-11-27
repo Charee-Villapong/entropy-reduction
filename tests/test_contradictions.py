@@ -229,6 +229,7 @@ def test_output_shape_d4_and_no_verdict(unit, fake_embeddings):
                 "value",
                 "unit",
                 "literal",
+                "per",
             }
 
 

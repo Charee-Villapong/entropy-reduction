@@ -44,6 +44,7 @@ from .cli import run_cli
 _VALID_DECISIONS = contracts.JUDGED_VERDICTS
 _ACTIONABLE_DECISIONS = frozenset({"delete", "merge", "codify"})
 _SKIPPED_NOT_IN_GIT = "skipped_not_in_git"
+_SKIPPED_UNCOMMITTED = "skipped_uncommitted"
 
 
 def _config_get(config, key, default=None):
@@ -189,8 +190,32 @@ def _is_git_tracked(path):
     return relative in tracked
 
 
+def has_unstaged_changes(path):
+    """path に、git にまだ登録していない変更があるかどうかを返す。
+
+    登録していない変更は、削除や書き換えの後に git から戻せない。
+    git 管理外なら偽（追跡対象かどうかは別のガードが見る）、git の
+    実行に失敗したら確かめられないので真とする。
+    """
+    toplevel = _git_toplevel(path)
+    if toplevel is None:
+        return False
+    relative = path.relative_to(toplevel).as_posix()
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(toplevel), "diff", "--quiet", "--", relative],
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return result.returncode != 0
+
+
 def _make_filesystem_executor(root, bases, rows):
     """ファイル実体を操作する executor を作る（実行前に全行を事前検証）。"""
+    # 自分の書き込みを数えないよう、変更の有無は実行前にまとめて調べる。
+    unstaged = set()
     for row in rows:
         if row["user_decision"] not in _ACTIONABLE_DECISIONS:
             continue
@@ -203,6 +228,10 @@ def _make_filesystem_executor(root, bases, rows):
             if destination == target:
                 # 自分に追記してから削除すると、内容ごと失われる。
                 raise ValueError(f"{candidate_id} の統合元と統合先が同じです")
+            if destination.exists() and has_unstaged_changes(destination):
+                unstaged.add(destination)
+        if target.exists() and has_unstaged_changes(target):
+            unstaged.add(target)
 
     def _execute(row):
         decision = row["user_decision"]
@@ -212,12 +241,16 @@ def _make_filesystem_executor(root, bases, rows):
             return "done"
         if target.exists() and not _is_git_tracked(target):
             return _SKIPPED_NOT_IN_GIT
+        if target in unstaged:
+            return _SKIPPED_UNCOMMITTED
         if decision == "merge":
             destination = _resolve_target(
                 root, bases, row.get("migration_target"), "移行先"
             )
             if not destination.exists() or not _is_git_tracked(destination):
                 return _SKIPPED_NOT_IN_GIT
+            if destination in unstaged:
+                return _SKIPPED_UNCOMMITTED
             if not target.is_file():
                 return "failed"
             data = target.read_bytes()

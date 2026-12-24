@@ -59,3 +59,30 @@ def test_merge_starts_on_a_new_line(unit, repo, before, after):
     assert result["items"][0]["result"] == "done"
     assert (repo / "b.md").read_bytes() == after
     assert not (repo / "a.md").exists()
+
+
+@pytest.mark.parametrize("edited", ["a.md", "b.md"])
+def test_merge_skips_files_with_unstaged_changes(unit, repo, edited):
+    """git に登録していない編集は、消すと戻せないので触らない。"""
+    _add(repo, "a.md", b"# A\n")
+    _add(repo, "b.md", b"# B\n")
+    (repo / edited).write_bytes(b"edited\n")
+    before = {name: (repo / name).read_bytes() for name in ("a.md", "b.md")}
+    result = unit("execute").process(
+        _payload("a.md", "b.md"), {"execute_root": str(repo)}
+    )
+    assert result["items"][0]["result"] == "skipped_uncommitted"
+    assert {name: (repo / name).read_bytes() for name in before} == before
+
+
+def test_two_merges_into_one_destination_both_run(unit, repo):
+    """自分の追記を「未登録の変更」と取り違えない。"""
+    for name in ("a.md", "b.md", "c.md"):
+        _add(repo, name, f"# {name}\n".encode())
+    payload = _payload("a.md", "c.md")
+    second = dict(payload["rows"][0], candidate_id="cand-2", link="cand-2")
+    second["target"] = "b.md"
+    payload["rows"].append(second)
+    result = unit("execute").process(payload, {"execute_root": str(repo)})
+    assert [item["result"] for item in result["items"]] == ["done", "done"]
+    assert (repo / "c.md").read_bytes() == b"# c.md\n# a.md\n# b.md\n"

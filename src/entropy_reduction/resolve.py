@@ -17,9 +17,24 @@
 と basis が必須、escalate では両方 null（fail-closed）。
 """
 
+import datetime
+
 from . import contracts
 from . import contradictions as contradictions_unit
 from .cli import run_cli
+
+
+def _validate_date(value, context):
+    """日付が YYYY-MM-DD 形式であることを検証する。
+
+    新旧を文字列の大小で比べるため、ゼロ埋めの無い日付は受け付けない。
+    """
+    try:
+        valid = datetime.date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError(f"{context}.date は YYYY-MM-DD 形式ではありません: {value!r}")
 
 
 def _evidence_claim_key(entry, context):
@@ -71,6 +86,7 @@ def _parse_records(item, records):
         date = record.get("date") if isinstance(record, dict) else None
         if not isinstance(date, str) or date == "":
             raise ValueError(f"{context} に date がありません: {record!r}")
+        _validate_date(date, context)
         key = _evidence_claim_key(record, context)
         for side, side_key in side_keys.items():
             if key == side_key:
@@ -88,6 +104,8 @@ def _parse_facts(item, facts):
         date = fact.get("date")
         if date is not None and (not isinstance(date, str) or date == ""):
             raise ValueError(f"{context}.date が不正です: {date!r}")
+        if date is not None:
+            _validate_date(date, context)
         for side, side_key in side_keys.items():
             if key == side_key:
                 parsed.append((date, side))

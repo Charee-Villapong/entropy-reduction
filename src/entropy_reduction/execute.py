@@ -195,11 +195,14 @@ def _make_filesystem_executor(root, bases, rows):
         if row["user_decision"] not in _ACTIONABLE_DECISIONS:
             continue
         candidate_id = row["candidate_id"]
-        _resolve_target(root, bases, row.get("target"), candidate_id)
+        target = _resolve_target(root, bases, row.get("target"), candidate_id)
         if row["user_decision"] == "merge":
-            _resolve_target(
+            destination = _resolve_target(
                 root, bases, row.get("migration_target"), f"{candidate_id} の移行先"
             )
+            if destination == target:
+                # 自分に追記してから削除すると、内容ごと失われる。
+                raise ValueError(f"{candidate_id} の統合元と統合先が同じです")
 
     def _execute(row):
         decision = row["user_decision"]
@@ -218,7 +221,11 @@ def _make_filesystem_executor(root, bases, rows):
             if not target.is_file():
                 return "failed"
             data = target.read_bytes()
+            existing = destination.read_bytes()
             with destination.open("ab") as handle:
+                if existing and not existing.endswith(b"\n"):
+                    # 末尾の行と統合元の先頭行がつながるのを防ぐ。
+                    handle.write(b"\n")
                 handle.write(data)
             target.unlink()
         elif target.is_dir():

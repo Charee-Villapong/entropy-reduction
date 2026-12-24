@@ -449,6 +449,9 @@ def process(payload, config):
             }
         )
 
+    # 残存確認で failed に変わっても、書き換えた事実は残す（SPEC §10.3）。
+    rewritten = any(result["result"] == "fixed" for result in results)
+
     remaining_by_id = _residual_per_item(
         contradictions["items"], results, corpus, config
     )
@@ -477,7 +480,7 @@ def process(payload, config):
         ],
         "counts": {"total": len(results), "fixed": fixed_count},
         "residual_check": {"performed": True, "remaining": remaining},
-        "requires_preservation_refresh": fixed_count > 0,
+        "requires_preservation_refresh": rewritten,
     }
     contracts.validate_fix_record(record)
     return record

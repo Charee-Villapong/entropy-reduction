@@ -15,10 +15,15 @@
 第1層は判断を入れない。出力 item は id / source / target /
 category / title / detail の6キーちょうどで新規に組み立て、
 入力 item の余分なキー（content 等）は絶対に混ぜない（D4）。
-候補 ID は発行順に cand-1, cand-2, ... と決定的に振る（D10）。
-発行順は inventory（入力順）→ items（入力順。同一 item 内は
+候補 ID は中身（source／target／category／title、重複候補は detail も）
+のハッシュから決定的に作る（D10）。連番にすると、前の週に残った行の
+仕分けが、同じ番号の別ファイルに当たってしまうため。
+出力の並びは inventory（入力順）→ items（入力順。同一 item 内は
 bloat → dead）→ signature 重複（初出順）→ embedding。
 """
+
+import hashlib
+import json
 
 from . import contracts, embeddings
 from .cli import run_cli
@@ -138,6 +143,26 @@ def _embedding_candidates(payload, config, append_candidate):
         )
 
 
+def _candidate_id(source, target, category, title, detail, used):
+    """候補の中身から ID を作る。同じ中身が続くときだけ枝番を付ける。
+
+    detail は経過日数など毎週変わる値を含むため、相手先が detail に
+    しか現れない重複候補でだけ使う。
+    """
+    parts = [source, target, category, title]
+    if category == "duplicate":
+        parts.append(detail)
+    text = json.dumps(parts, ensure_ascii=False, default=str)
+    base = f"cand-{hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}"
+    candidate_id = base
+    suffix = 2
+    while candidate_id in used:
+        candidate_id = f"{base}-{suffix}"
+        suffix += 1
+    used.add(candidate_id)
+    return candidate_id
+
+
 def process(payload, config):
     """detect_input から candidates を組み立てる。"""
     if not isinstance(payload, dict):
@@ -150,11 +175,12 @@ def process(payload, config):
     unused_days = _required_threshold(config, "unused_days")
 
     items_out = []
+    used_ids = set()
 
     def append_candidate(source, target, category, title, detail):
         items_out.append(
             {
-                "id": f"cand-{len(items_out) + 1}",
+                "id": _candidate_id(source, target, category, title, detail, used_ids),
                 "source": source,
                 "target": target,
                 "category": category,

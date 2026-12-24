@@ -78,3 +78,25 @@ def test_refresh_is_required_when_rewritten_item_fails_residual_check(
     assert result["items"][0]["result"] == "failed"
     assert result["counts"]["fixed"] == 0
     assert result["requires_preservation_refresh"] is True
+
+
+def _dead_item(target):
+    return {"target": target, "last_used_days_ago": 400}
+
+
+def test_candidate_ids_do_not_move_to_another_file(
+    unit, load_config, make_detect_payload
+):
+    """先頭の候補が減っても、残りの候補の ID は変わらない。"""
+    detect = unit("detect")
+
+    def ids(targets):
+        items = [_dead_item(target) for target in targets]
+        payload = make_detect_payload(items=items, inventory_candidates=[])
+        result = detect.process(payload, load_config())
+        return {item["target"]: item["id"] for item in result["items"]}
+
+    first = ids(["docs/a.md", "docs/b.md"])
+    second = ids(["docs/b.md", "docs/c.md"])
+    assert first["docs/b.md"] == second["docs/b.md"]
+    assert first["docs/a.md"] not in second.values()

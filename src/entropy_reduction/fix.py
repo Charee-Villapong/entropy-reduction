@@ -40,6 +40,7 @@ from pathlib import Path
 from . import contracts
 from . import contradictions as contradictions_unit
 from .cli import run_cli
+from .execute import has_unstaged_changes
 
 _PREFIX_RE = re.compile(r"^(\s*(?:[-*+]\s+|\d+[.、]\s+)?)(.*)$")
 _NUMBERED_PREFIX_RE = re.compile(r"^\s*\d+[.、]\s+")
@@ -239,7 +240,7 @@ def _delete_guards_pass(point, winner_point):
     return True
 
 
-def _fix_one(item, resolution, corpus):
+def _fix_one(item, resolution, corpus, unstaged):
     """1件の相反を解消する。(結果, method) を返す。"""
     winner_name = resolution["winner"]
     loser_name = "b" if winner_name == "a" else "a"
@@ -258,6 +259,8 @@ def _fix_one(item, resolution, corpus):
         path = corpus.path_for(target, target)
         if path.exists() and not _is_git_tracked(path):
             return "skipped_not_in_git", None
+        if path in unstaged:
+            return "skipped_uncommitted", None
 
     # 勝ち側の行を現在のファイルで確認する（①存在保証の土台）。
     winner_lines = corpus.lines_for(winner_side["target"], winner_side["target"])
@@ -413,14 +416,17 @@ def process(payload, config):
         resolution_by_id[contradiction_id] = entry
 
     corpus = _Corpus(config)
+    paths = set()
     # 実行前の全体検証：全対象が基点配下に解決できること（fail-closed）。
     for item in contradictions["items"]:
         if item["id"] not in resolution_by_id:
             raise ValueError(f"相反 {item['id']!r} への判定がありません")
         for side in item["sides"]:
-            corpus.path_for(side["target"], item["id"])
+            paths.add(corpus.path_for(side["target"], item["id"]))
         for entry in item["related"]:
-            corpus.path_for(entry["target"], item["id"])
+            paths.add(corpus.path_for(entry["target"], item["id"]))
+    # 自分の書き込みを数えないよう、変更の有無は書き換え前に調べる。
+    unstaged = {path for path in paths if path.exists() and has_unstaged_changes(path)}
 
     results = []
     for item in contradictions["items"]:
@@ -438,7 +444,7 @@ def process(payload, config):
             # 別リポジトリにまたがる相反は自動修正せず本人行きにする。
             outcome, method = "escalated", None
         else:
-            outcome, method = _fix_one(item, resolution, corpus)
+            outcome, method = _fix_one(item, resolution, corpus, unstaged)
         results.append(
             {
                 "contradiction_id": item["id"],

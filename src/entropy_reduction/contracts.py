@@ -97,7 +97,9 @@ RESOLUTION_ITEM_KEYS = ("contradiction_id", "status", "winner", "basis", "reason
 WINNERS = frozenset({"a", "b"})
 
 FIX_ITEM_KEYS = ("contradiction_id", "target", "result", "method")
-FIX_RESULTS = frozenset({"fixed", "escalated", "skipped_not_in_git", "failed"})
+FIX_RESULTS = frozenset(
+    {"fixed", "escalated", "skipped_not_in_git", "skipped_uncommitted", "failed"}
+)
 FIX_METHODS = frozenset({"delete", "partial_replace"})
 FIX_COUNT_KEYS = ("total", "fixed")
 RESIDUAL_CHECK_KEYS = ("performed", "remaining")
